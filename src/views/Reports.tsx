@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatShort, toDate, todayISO } from '../logic/dates';
 import { formatCents } from '../logic/money';
-import { reportRanges, shiftReportAnchor, type ReportPeriod } from '../logic/reports';
+import { chartTicks, reportRanges, shiftReportAnchor, type ReportPeriod } from '../logic/reports';
 import { getReportPayments, getReportSummary } from '../reports';
 import { getVersion } from '../store';
 import { useAppState } from '../ui/hooks';
@@ -17,6 +17,7 @@ type Result<T> =
 const periods: ReportPeriod[] = ['week', 'month', 'year'];
 const monthName = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const shortMonth = new Intl.DateTimeFormat('en-US', { month: 'short', timeZone: 'UTC' });
+const longMonth = new Intl.DateTimeFormat('en-US', { month: 'long', timeZone: 'UTC' });
 const paymentDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 
 export function ReportsView() {
@@ -185,7 +186,8 @@ export function ReportsView() {
               ))}
             </div>
 
-            {period === 'year' && <SpendingTrend report={report} />}
+            {period === 'year' && <SpendingTrend report={report}
+              partialMonth={ranges.current.to < ranges.periodEnd ? ranges.current.to.slice(0, 8) + '01' : undefined} />}
 
             {report.categories.length > 0 && <div className="card">
               <h2>Paid by category</h2>
@@ -246,27 +248,36 @@ const trendScale = new Intl.NumberFormat('en-US', {
   style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1,
 });
 
-function SpendingTrend({ report }: { report: Summary }) {
+function SpendingTrend({ report, partialMonth }: { report: Summary; partialMonth?: string }) {
   const [mode, setMode] = useState<'household' | 'partners'>('household');
   const [selectedMonth, setSelectedMonth] = useState<string>();
   const comparing = mode === 'partners';
   const names = comparing ? report.members.map((member) => member.name) : ['Household bills paid'];
   const totalsByMember = new Map(report.monthlyContributions.map(({ month, memberId, cents }) => [`${month}/${memberId}`, cents]));
-  const months = report.months.map(({ month, cents }) => ({
+  // Start at the first month with anything recorded, in either view, so switching views keeps the same months.
+  const first = report.months.findIndex(({ month, cents }) =>
+    cents > 0 || report.members.some(({ id }) => totalsByMember.get(`${month}/${id}`)));
+  const months = report.months.slice(Math.max(0, first)).map(({ month, cents }) => ({
     month,
     amounts: comparing ? report.members.map(({ id }) => totalsByMember.get(`${month}/${id}`) ?? 0) : [cents],
   }));
   const highestCents = Math.max(0, ...months.flatMap(({ amounts }) => amounts));
   const selected = months.find(({ month }) => month === selectedMonth)
     ?? months.find(({ amounts }) => amounts.includes(highestCents));
-  const magnitude = 10 ** Math.floor(Math.log10(Math.max(100, highestCents)));
-  const scaleStep = magnitude / 2;
-  const ceiling = Math.ceil(highestCents / scaleStep) * scaleStep;
+  const ticks = chartTicks(highestCents);
+  const ceiling = ticks[0];
+  const fullName = (month: string) => `${monthName.format(toDate(month))}${month === partialMonth ? ' so far' : ''}`;
+  const previous = selected && months[months.indexOf(selected) - 1];
+  const change = !selected || !previous ? '' : (() => {
+    const difference = selected.amounts[0] - previous.amounts[0];
+    const than = longMonth.format(toDate(previous.month));
+    return difference === 0 ? `Same as ${than}` : `${formatCents(Math.abs(difference))} ${difference < 0 ? 'less' : 'more'} than ${than}`;
+  })();
 
   return (
     <div className="card">
       <h2>Recorded payments by month</h2>
-      <div className="seg full report-periods report-trend-mode" role="group" aria-label="Spending chart view">
+      <div className="seg full report-trend-mode" role="group" aria-label="Spending chart view">
         <button type="button" className={!comparing ? 'on' : ''} aria-pressed={!comparing}
           onClick={() => setMode('household')}>Household spending</button>
         <button type="button" className={comparing ? 'on' : ''} aria-pressed={comparing}
@@ -276,30 +287,37 @@ function SpendingTrend({ report }: { report: Summary }) {
       {highestCents > 0 && selected ? (
         <>
           <div className="report-trend-selection" aria-live="polite">
-            {comparing && <strong>{monthName.format(toDate(selected.month))}</strong>}
-            {selected.amounts.map((cents, index) => (
+            <div className="muted small">{monthName.format(toDate(selected.month))}{selected.month === partialMonth && ' · so far'}</div>
+            {comparing ? selected.amounts.map((cents, index) => (
               <div className="report-line" key={index}>
-                <span>{comparing && <i className="report-series-dot" data-series={index % 4} />}
-                  {comparing ? names[index] : monthName.format(toDate(selected.month))}</span>
+                <span><i className="report-series-dot" data-series={index % 4} />{names[index]}</span>
                 <strong>{formatCents(cents)}</strong>
               </div>
-            ))}
+            )) : <>
+              <div className="report-amount">{formatCents(selected.amounts[0])}</div>
+              <div className="muted small">{change || '\u00a0'}</div>
+            </>}
           </div>
           <div className="report-trend">
             <div className="report-trend-scale" aria-hidden="true">
-              {[ceiling, ceiling / 2, 0].map((cents) => <span key={cents}>{trendScale.format(cents / 100)}</span>)}
+              {ticks.map((cents) => <span key={cents} style={{ bottom: `${cents / ceiling * 100}%` }}>{trendScale.format(cents / 100)}</span>)}
             </div>
             <div className="report-trend-plot" role="group" aria-label={comparing ? 'Monthly contributions by partner' : 'Monthly bill spending'}>
+              <div className="report-trend-grid" aria-hidden="true">
+                {ticks.map((cents) => <span key={cents} style={{ bottom: `${cents / ceiling * 100}%` }} />)}
+              </div>
               {months.map(({ month, amounts }) => (
-                <button className="report-trend-column" key={month} type="button"
-                  aria-label={`${monthName.format(toDate(month))}, ${amounts.map((cents, i) =>
+                <button className="report-trend-column" key={month} type="button" data-partial={month === partialMonth}
+                  aria-label={`${fullName(month)}, ${amounts.map((cents, i) =>
                     comparing ? `${names[i]} ${formatCents(cents)}` : formatCents(cents)).join(', ')}`}
                   aria-pressed={selected.month === month} onClick={() => setSelectedMonth(month)}>
                   <span className="report-trend-track" data-comparing={comparing} aria-hidden="true">
                     {amounts.map((cents, index) => <span key={index} className="report-trend-bar"
                       data-series={index % 4} style={{ height: `${cents / ceiling * 100}%` }} />)}
                   </span>
-                  <span className="report-trend-label" aria-hidden="true">{shortMonth.format(toDate(month))}</span>
+                  <span className="report-trend-label" aria-hidden="true">
+                    {shortMonth.format(toDate(month))}{month === partialMonth && <small>so far</small>}
+                  </span>
                 </button>
               ))}
             </div>

@@ -24,6 +24,15 @@ function monthStart(date: ISODate): ISODate {
   return date.slice(0, 7) + '-01';
 }
 
+/** Chart axis for a largest value: round gridline steps (1, 2, 2.5 or 5 × a power of ten), at most four. */
+export function chartTicks(highestCents: number): number[] {
+  const rough = Math.max(highestCents / 4, 100);
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= rough)!;
+  const steps = Math.max(1, Math.ceil(highestCents / step));
+  return Array.from({ length: steps + 1 }, (_, i) => (steps - i) * step);
+}
+
 export function shiftReportAnchor(period: ReportPeriod, anchor: ISODate, direction: number): ISODate {
   const start = periodStart(period, anchor);
   return period === 'week' ? addDays(start, direction * 7) : addMonths(start, direction * (period === 'year' ? 12 : 1));

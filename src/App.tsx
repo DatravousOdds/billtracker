@@ -155,7 +155,8 @@ function Shell() {
         {Object.entries(ROUTES).filter(([, r]) => r.nav).map(([key, r]) => (
           <a key={key} href={`#/${key}`} className={route === key ? 'on' : ''} aria-current={route === key ? 'page' : undefined}>
             <span className="tab-icon" aria-hidden="true">{r.icon}</span>
-            <span>{key === '' ? homeName() : r.label}</span>
+            {/* "This paycheck" is too long for a sixth of a phone's width. */}
+            <span>{key === '' ? homeName().replace('This paycheck', 'Paycheck') : r.label}</span>
             {key === '' && waiting > 0 && <span className="dot" aria-label={`${waiting} waiting for you`}>{waiting}</span>}
           </a>
         ))}
