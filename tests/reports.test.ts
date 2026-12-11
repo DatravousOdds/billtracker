@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildReportSummary, reportRanges, type SummaryData } from '../src/logic/reports';
+import { buildReportSummary, chartTicks, reportRanges, type SummaryData } from '../src/logic/reports';
 import type { Member } from '../src/types';
 
 const alex: Member = {
@@ -79,5 +79,12 @@ describe('reports', () => {
     const summary = buildReportSummary({ ...data, checks: [] }, [joinedLater],
       reportRanges('month', '2026-11-01', '2026-12-10'));
     expect(summary.members[0]).toMatchObject({ incomeCents: 0, estimatedIncome: false });
+  });
+
+  it('picks round chart gridlines that cover the largest month', () => {
+    expect(chartTicks(315262)).toEqual([400000, 300000, 200000, 100000, 0]);
+    expect(chartTicks(179699)).toEqual([200000, 150000, 100000, 50000, 0]);
+    expect(chartTicks(100000)).toEqual([100000, 75000, 50000, 25000, 0]);
+    expect(chartTicks(1)).toEqual([100, 0]);
   });
 });
