@@ -11,6 +11,8 @@ import { AsyncButton } from '../ui/parts';
 import { confirmSheet, Sheet } from '../ui/Sheet';
 import { toast } from '../ui/toast';
 
+// goals.sql refuses later dates: the payday math walks every payday up to a goal's date.
+const LAST_DATE = '2100-12-31';
 const longDate = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' });
 const formatDate = (iso: string) => longDate.format(toDate(iso));
 const paydaysText = (m: MemberGoalPlan) => (m.paydaysLeft ? String(m.paydaysLeft) : 'none, so it’s due in full next payday');
@@ -104,7 +106,7 @@ function GoalSheet({ goal, onClose }: { goal: Goal | null; onClose: () => void }
   const start = form.start.trim() ? parseDollars(form.start) : 0;
 
   // The preview is planGoals on the household with this goal saved, so it matches the card it will become.
-  const draft: Goal | null = target && start !== null && form.date > today ? {
+  const draft: Goal | null = target && start !== null && form.date > today && form.date <= LAST_DATE ? {
     id: goal?.id ?? '', household_id: s.household.id, name: form.name, target_cents: target, start_cents: start,
     target_date: form.date, owner_id: form.owner, created_at: goal?.created_at ?? '',
   } : null;
@@ -131,6 +133,7 @@ function GoalSheet({ goal, onClose }: { goal: Goal | null; onClose: () => void }
     if (start === null) return setError('Enter what you already have saved, or leave it empty.');
     // An old goal can be renamed without picking a new date.
     if (!(form.date > today || form.date === goal?.target_date)) return setError('Pick a date after today.');
+    if (form.date > LAST_DATE) return setError('Pick a date in 2100 or sooner.');
     setError('');
     run(async () => {
       await saveGoal(goal?.id ?? null, { name, target_cents: target, start_cents: start, target_date: form.date, owner_id: form.owner });
@@ -157,7 +160,7 @@ function GoalSheet({ goal, onClose }: { goal: Goal | null; onClose: () => void }
             <input value={form.target} onChange={field('target')} inputMode="decimal" placeholder="8,000.00" />
           </label>
           <label>Reach it by
-            <input value={form.date} onChange={field('date')} type="date" min={addDays(today, 1)} max="9999-12-31" />
+            <input value={form.date} onChange={field('date')} type="date" min={addDays(today, 1)} max={LAST_DATE} />
           </label>
         </div>
         <label>Already saved (optional)

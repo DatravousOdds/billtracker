@@ -22,7 +22,7 @@ create table if not exists public.goals (
   name         text not null check (btrim(name) <> ''),
   target_cents bigint not null check (target_cents > 0),
   start_cents  bigint not null default 0 check (start_cents >= 0),
-  target_date  date not null,
+  target_date  date not null check (target_date < '2101-01-01'), -- the app walks every payday up to it
   owner_id     uuid references public.members (user_id) on delete cascade, -- null = shared
   created_at   timestamptz not null default now()
 );

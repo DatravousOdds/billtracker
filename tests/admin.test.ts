@@ -656,6 +656,8 @@ describe('goals.sql', () => {
     expect(await rows('select name from goals where id = $1', [car])).toEqual([{ name: 'Car 2' }]);
     await expect(db.query(`insert into goals (household_id, name, target_cents, target_date, owner_id) values ($1, 'X', 100, current_date + 9, $2)`,
       [h.hid, outsider.ids[0]])).rejects.toThrow(/row-level security/);
+    await expect(db.query(`insert into goals (household_id, name, target_cents, target_date) values ($1, 'X', 100, '9999-12-31')`,
+      [h.hid])).rejects.toThrow(/goals_target_date_check/);
     await as(sam);
     expect((await db.query('delete from goals where id = $1', [car])).affectedRows).toBe(1);
   });
