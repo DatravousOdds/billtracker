@@ -167,6 +167,14 @@ describe('planGoals: set-aside per member', () => {
     expect(weekly).toMatchObject({ perPaycheckCents: 10000, paydaysInMonth: 4, monthCents: 40000 }); // Dec 4, 11, 18, 25
   });
 
+  it('month: a goal ending mid-month counts only its paydays up to its date; with none left, the next payday once', () => {
+    // $400 due Dec 14: $200 added on Dec 4, $200 more on Dec 11. December counts those two paydays, not Dec 18 or 25.
+    const mid = planGoals(data([member('a')], [goal('g', 40000, '2026-12-14')], [add('g', 'a', 20000, '2026-12-04')]), TODAY).members[0];
+    expect(mid).toMatchObject({ perPaycheckCents: 20000, paydaysInMonth: 4, monthCents: 40000 });
+    const none = planGoals(data([member('a')], [goal('g', 20000, '2026-12-10')]), TODAY).members[0];
+    expect(none).toMatchObject({ perPaycheckCents: 20000, monthCents: 20000 }); // all of it on Dec 11, once
+  });
+
   it('only active goals count toward the set-aside', () => {
     const plan = planGoals(data([member('a')], [
       goal('g', 80000), goal('late', 50000, '2026-12-01'), goal('done', 100, JAN29, { start_cents: 100 }),

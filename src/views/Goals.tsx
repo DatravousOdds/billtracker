@@ -205,7 +205,8 @@ function AddSheet({ plan: p, onClose }: { plan: GoalPlan; onClose: () => void })
   const [error, setError] = useState('');
   const mine = p.members.find((m) => m.member.user_id === s.userId)!;
   const [amount, setAmount] = useState(mine.perPaycheckCents ? centsToInput(mine.perPaycheckCents) : '');
-  const nextPayday = planGoals(s, today).members.find((b) => b.member.user_id === s.userId)?.nextPayday;
+  // The first payday your latest add doesn't already cover; no date when your paydays are only an estimate.
+  const nextPayday = planGoals(s, today).members.find((b) => b.member.user_id === s.userId)?.nextPayday && mine.nextPayday;
   const cents = parseDollars(amount);
   const after = cents ? planGoals({ ...s, goalContributions: [...s.goalContributions, {
     id: '', household_id: s.household.id, goal_id: p.goal.id, member_id: s.userId, amount_cents: cents, added_on: today, created_at: '',

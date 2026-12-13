@@ -95,6 +95,9 @@ export function DashboardView() {
   const net = weekLeft.map((w, i) => ({ week: w.leftCents - aside[i].weekCents, month: monthLeft[i].leftCents - aside[i].monthCents }));
   const shortIndex = net.findIndex((n, i) => n.month < 0 && aside[i].monthCents > 0);
   const short = aside[shortIndex];
+  const goalMonth = (b: GoalBudget) => (b.monthCents === b.perPaycheckCents * b.paydaysInMonth
+    ? `${b.paydaysInMonth} paycheck${b.paydaysInMonth === 1 ? '' : 's'} × ${formatCents(b.perPaycheckCents)}`
+    : `each goal's amount for ${b.member.user_id === s.userId ? 'your' : 'their'} ${monthName} paydays up to its date`);
   const goalWeek = (b: GoalBudget) => {
     const per = formatCents(b.perPaycheckCents);
     const they = b.member.user_id === s.userId ? "you're" : "they're";
@@ -337,7 +340,7 @@ export function DashboardView() {
                 {home}: {smoothed ? math(w) : math(w, 'pay', 'deposit')}
                 {aside[i].weekCents > 0 && ` − ${formatCents(aside[i].weekCents)} for goals (${goalWeek(aside[i])})`}<br />
                 {monthName}: {math(monthLeft[i])}
-                {aside[i].monthCents > 0 && ` − ${formatCents(aside[i].monthCents)} for goals (${aside[i].paydaysInMonth} paycheck${aside[i].paydaysInMonth === 1 ? '' : 's'} × ${formatCents(aside[i].perPaycheckCents)})`}
+                {aside[i].monthCents > 0 && ` − ${formatCents(aside[i].monthCents)} for goals (${goalMonth(aside[i])})`}
               </p>
             ))}
           </details>

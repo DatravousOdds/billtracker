@@ -30,6 +30,8 @@ export interface MemberGoalPlan {
   perPaycheckCents: number;
   /** Their paydays from today through the date, minus the one their latest add already covers. */
   paydaysLeft: number;
+  /** The first of those paydays; null when none is left before the date. */
+  nextPayday: ISODate | null;
   /** Active, and shared or their own (the rule RLS enforces). */
   canAdd: boolean;
 }
@@ -53,7 +55,10 @@ export interface GoalBudget {
   /** Comes off weekLeftover's leftCents: one paycheck when that week is a pay window, else a calendar week's worth. */
   weekCents: number;
   weekIsPaycheck: boolean;
-  /** Comes off the calendar month's leftover: per paycheck × paydays in the month. */
+  /**
+   * Comes off the calendar month's leftover: each goal's per paycheck × its paydays this month up to
+   * its date, or × 1 when it has none left and the next payday is this month.
+   */
   monthCents: number;
   paydaysInMonth: number;
   /** null when their paydays are only an estimate (no saved payday, no logged paycheck). */
@@ -80,15 +85,23 @@ export function planGoals(s: GoalData, today: ISODate): GoalsPlan {
   const monthStart = today.slice(0, 8) + '01';
   const monthEnd = addDays(addMonths(monthStart, 1), -1);
   const members = s.members.map((member, i): GoalBudget => {
+    const anchored = sched[i].member;
+    const next = paydays(anchored, today, addDays(today, 62))[0];
     const per = goals.reduce((sum, p) => sum + p.members[i].perPaycheckCents, 0);
+    const monthCents = goals.reduce((sum, p) => {
+      const m = p.members[i];
+      const count = m.paydaysLeft
+        ? paydays(anchored, monthStart, p.goal.target_date < monthEnd ? p.goal.target_date : monthEnd).length
+        : next && next <= monthEnd ? 1 : 0;
+      return sum + m.perPaycheckCents * count;
+    }, 0);
     // Same test as weekLeftover (split.ts) and homeName (store.ts): Pay as due with a pay window is one paycheck.
     const weekIsPaycheck = s.household.weekly_mode === 'due' && payWindow(member, today) !== null;
-    const paydaysInMonth = paydays(sched[i].member, monthStart, monthEnd).length;
     return {
-      member, perPaycheckCents: per, weekIsPaycheck, paydaysInMonth,
+      member, perPaycheckCents: per, weekIsPaycheck, monthCents,
+      paydaysInMonth: paydays(anchored, monthStart, monthEnd).length,
       weekCents: weekIsPaycheck ? per : Math.round((per * PER_YEAR[member.pay_frequency]) / 52),
-      monthCents: per * paydaysInMonth,
-      nextPayday: sched[i].estimated ? null : paydays(sched[i].member, today, addDays(today, 62))[0] ?? null,
+      nextPayday: sched[i].estimated ? null : next ?? null,
     };
   });
   return { goals, members };
@@ -106,9 +119,9 @@ function schedule(m: Member, paychecks: Paycheck[], today: ISODate): { member: M
 }
 
 /** Paydays from today through `date`, skipping the payday the latest own add covers (the first on or after it). */
-function paydaysLeft(member: Member, today: ISODate, date: ISODate, lastAdd: ISODate | undefined): number {
+function paydaysLeft(member: Member, today: ISODate, date: ISODate, lastAdd: ISODate | undefined): ISODate[] {
   const covered = lastAdd && paydays(member, lastAdd, addDays(lastAdd, 62))[0];
-  return paydays(member, today, date).filter((d) => d !== covered).length;
+  return paydays(member, today, date).filter((d) => d !== covered);
 }
 
 function planOne(g: Goal, s: GoalData, ratios: number[], anchored: Member[], today: ISODate): GoalPlan {
@@ -129,9 +142,9 @@ function planOne(g: Goal, s: GoalData, ratios: number[], anchored: Member[], tod
     const left = paydaysLeft(anchored[i], today, g.target_date, mine[0]?.added_on);
     const active = status === 'active';
     return {
-      member, addedCents, partCents, paydaysLeft: left,
+      member, addedCents, partCents, paydaysLeft: left.length, nextPayday: left[0] ?? null,
       // No paydays left before the date: all of it is due next paycheck.
-      perPaycheckCents: active ? Math.ceil(partCents / Math.max(1, left)) : 0,
+      perPaycheckCents: active ? Math.ceil(partCents / Math.max(1, left.length)) : 0,
       canAdd: active && (g.owner_id === null || g.owner_id === member.user_id),
     };
   });

@@ -40,6 +40,7 @@ export function ReportsView() {
   const returnFocus = useRef<HTMLElement | null>(null);
   const returnScroll = useRef(0);
   const detailHeading = useRef<HTMLHeadingElement>(null);
+  const goalsHeading = useRef<HTMLHeadingElement>(null);
   const request = useRef(0);
   const ranges = reportRanges(period, anchor, today);
   const summaryKey = JSON.stringify([state.household.id, state.userId, version, period, anchor, today, retry]);
@@ -78,7 +79,9 @@ export function ReportsView() {
       detailHeading.current?.focus({ preventScroll: true });
     } else if (returnFocus.current) {
       window.scrollTo(0, returnScroll.current);
-      returnFocus.current.focus({ preventScroll: true });
+      // The row is gone when a partner deleted the goal that was open.
+      if (returnFocus.current.isConnected) returnFocus.current.focus({ preventScroll: true });
+      else goalsHeading.current?.focus();
       returnFocus.current = null;
     }
   }, [open]);
@@ -234,7 +237,7 @@ export function ReportsView() {
         )}
 
         <div className="card">
-          <h2>Goal contributions <span className="muted small">· all time</span></h2>
+          <h2 ref={goalsHeading} tabIndex={-1}>Goal contributions <span className="muted small">· all time</span></h2>
           <p className="muted small">Not affected by the period above. Tap a goal to see who added what.</p>
           {goals.length ? (
             <ul className="list compact">
