@@ -8,6 +8,7 @@ import { addPaycheck, decideSplit, deletePaycheck, proposeSplit, shares, updateM
 import { useAppState, useBusy } from '../ui/hooks';
 import { AsyncButton, You, pct } from '../ui/parts';
 import { toast } from '../ui/toast';
+import { GoalsSection } from './Goals';
 
 export function IncomeView() {
   const s = useAppState();
@@ -41,6 +42,7 @@ export function IncomeView() {
         {sh.map((share) => <MemberCard key={share.member.user_id} share={share} />)}
       </div>
       {s.members.length < 2 && <p className="empty">Your partner's income shows up here once they join with code <strong>{s.household.invite_code}</strong>.</p>}
+      <GoalsSection />
     </section>
   );
 }

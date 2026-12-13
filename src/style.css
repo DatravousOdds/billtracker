@@ -313,8 +313,20 @@ dialog.sheet[open] { animation: up 0.18s ease-out; }
 /* ---------- First-run setup ---------- */
 .setup p { margin: 0; }
 .setup-top { display: flex; justify-content: space-between; align-items: center; }
-.setup progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.setup progress, .goal progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .choices { display: grid; gap: 10px; }
+
+/* ---------- Goals ---------- */
+#goals { scroll-margin-top: 72px; } /* clears the sticky header when This week links here */
+.card.goal { display: grid; gap: 10px; }
+.card.goal p { margin: 0; }
+.goal-head { margin: -10px 0 -8px; } /* the Edit and Undo tap targets may overhang the card's padding */
+.goal-last { margin-bottom: -10px; }
+.card.goal .pill { justify-self: start; padding: 9px 16px; } /* main action on the card: thumb-sized */
+.goal progress.late { accent-color: var(--warn); }
+.goal-who { display: grid; gap: 5px; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.balance > .stack { flex: 1; }
+.icon-spacer { width: 36px; flex: none; } /* keeps amounts in line on rows without a ✕ */
 
 /* ---------- Toast ---------- */
 #toast {

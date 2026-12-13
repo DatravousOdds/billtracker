@@ -1,7 +1,7 @@
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import type {
-  AccountBalance, ActivityEntry, Bill, BillRequest, Contribution, Household, ISODate, Member, Payment, Paycheck,
+  AccountBalance, ActivityEntry, Bill, BillRequest, Contribution, Goal, GoalContribution, Household, ISODate, Member, Payment, Paycheck,
 } from './types';
 import { addDays, formatShort, todayISO } from './logic/dates';
 import { balanceEntry, depositDue, incomeShares, payWindow, type DepositDue, type Share } from './logic/split';
@@ -20,6 +20,9 @@ export interface State {
   paychecks: Paycheck[];
   requests: BillRequest[];
   activity: ActivityEntry[];
+  goals: Goal[];
+  /** Goal "+ Add"s. Not `contributions`, which are bill-account deposits. */
+  goalContributions: GoalContribution[];
 }
 
 let state: State | null = null;
@@ -60,7 +63,7 @@ export async function findMyHousehold(userId: string): Promise<string | null> {
 
 /** Load everything for the household. Filtered explicitly: RLS lets admins read every household. */
 export async function load(userId: string, householdId: string): Promise<void> {
-  const [household, members, bills, payments, contributions, accountBalances, paychecks, requests, activity] = await Promise.all([
+  const [household, members, bills, payments, contributions, accountBalances, paychecks, requests, activity, goals, goalContributions] = await Promise.all([
     supabase.from('households').select('*').eq('id', householdId).single(),
     supabase.from('members').select('*').eq('household_id', householdId).order('created_at'),
     supabase.from('bills').select('*').eq('household_id', householdId).order('name'),
@@ -70,6 +73,8 @@ export async function load(userId: string, householdId: string): Promise<void> {
     supabase.from('paychecks').select('*').eq('household_id', householdId).order('paid_on', { ascending: false }),
     supabase.from('bill_requests').select('*').eq('household_id', householdId).order('created_at', { ascending: false }),
     supabase.from('activity_log').select('id, actor, message, created_at').eq('household_id', householdId).order('created_at', { ascending: false }).limit(200),
+    supabase.from('goals').select('*').eq('household_id', householdId),
+    supabase.from('goal_contributions').select('*').eq('household_id', householdId),
   ]);
   state = {
     userId,
@@ -82,6 +87,8 @@ export async function load(userId: string, householdId: string): Promise<void> {
     paychecks: check(paychecks) as Paycheck[],
     requests: check(requests) as BillRequest[],
     activity: check(activity) as ActivityEntry[],
+    goals: check(goals) as Goal[],
+    goalContributions: check(goalContributions) as GoalContribution[],
   };
   emit();
   startRealtime(userId, householdId);
@@ -101,7 +108,7 @@ function startRealtime(userId: string, householdId: string) {
     }, 250);
   };
   channel = supabase.channel(`household-${householdId}`);
-  const tables = ['members', 'bills', 'payments', 'contributions', 'account_balances', 'paychecks', 'bill_requests', 'activity_log'];
+  const tables = ['members', 'bills', 'payments', 'contributions', 'account_balances', 'paychecks', 'bill_requests', 'activity_log', 'goals', 'goal_contributions'];
   for (const table of tables) {
     channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `household_id=eq.${householdId}` }, refresh);
   }
@@ -414,5 +421,77 @@ export async function decideSplit(decision: 'approved' | 'declined' | 'cancelled
     }, (s) => `${me(s)} ${decision} the ${p === null ? 'request to split bills by income' : `${p}/${100 - p} bill split`}`);
   }
   check(await supabase.rpc('decide_split', { p_decision: decision }));
+  await reload();
+}
+
+// ---------- Goals ----------
+
+export type GoalInput = Pick<Goal, 'name' | 'target_cents' | 'start_cents' | 'target_date' | 'owner_id'>;
+
+/** Add (id null) or edit a goal. Either partner can edit any goal. Edits aren't logged, as in goals.sql. */
+export async function saveGoal(id: string | null, input: GoalInput) {
+  const s = getState();
+  if (isDemo) {
+    if (id) {
+      const old = s.goals.find((g) => g.id === id);
+      if (!old) throw new Error('That goal was removed');
+      return local(() => Object.assign(old, input));
+    }
+    return local((s) => s.goals.push({ ...input, id: newId(), household_id: s.household.id, created_at: new Date().toISOString() }),
+      (s) => `${me(s)} added the goal ${input.name} (${formatCents(input.target_cents)} by ${input.target_date})`);
+  }
+  if (id) {
+    const rows = check(await supabase.from('goals').update(input).eq('id', id).select('id'));
+    if (!rows.length) throw new Error('That goal was removed');
+  } else check(await supabase.from('goals').insert({ ...input, household_id: s.household.id }));
+  await reload();
+}
+
+/** Delete a goal and every add to it. The caller confirms first. */
+export async function deleteGoal(id: string) {
+  if (isDemo) {
+    const name = getState().goals.find((g) => g.id === id)?.name;
+    return local((s) => {
+      s.goals = s.goals.filter((g) => g.id !== id);
+      s.goalContributions = s.goalContributions.filter((a) => a.goal_id !== id);
+    }, (s) => `${me(s)} deleted the goal ${name}`);
+  }
+  check(await supabase.from('goals').delete().eq('id', id));
+  await reload();
+}
+
+/** "+ Add" by the signed-in partner, dated today. Only to a shared goal or their own. */
+export async function addToGoal(goalId: string, amountCents: number) {
+  const s = getState();
+  const row = { household_id: s.household.id, goal_id: goalId, member_id: s.userId, amount_cents: amountCents, added_on: todayISO() };
+  if (isDemo) {
+    const goal = s.goals.find((g) => g.id === goalId);
+    if (!goal) throw new Error('That goal was removed');
+    if (goal.owner_id && goal.owner_id !== s.userId) throw new Error('You can only add to shared goals and your own');
+    return local((s) => s.goalContributions.push({ ...row, id: newId(), created_at: new Date().toISOString() }),
+      (s) => `${me(s)} put ${formatCents(amountCents)} toward ${goal.name}`);
+  }
+  const res = await supabase.from('goal_contributions').insert(row);
+  // RLS refuses both a deleted goal and one that became your partner's: reload to tell which.
+  if (res.error?.code === '42501') {
+    await reload();
+    throw new Error(getState().goals.some((g) => g.id === goalId) ? 'You can only add to shared goals and your own' : 'That goal was removed');
+  }
+  check(res);
+  await reload();
+}
+
+/** Undo or ✕: remove one of your own adds. */
+export async function removeGoalAdd(id: string) {
+  if (isDemo) {
+    const s = getState();
+    const add = s.goalContributions.find((a) => a.id === id && a.member_id === s.userId);
+    if (!add) throw new Error('That add was already removed');
+    const name = s.goals.find((g) => g.id === add.goal_id)?.name;
+    return local((s) => { s.goalContributions = s.goalContributions.filter((a) => a !== add); },
+      (s) => `${me(s)} removed ${formatCents(add.amount_cents)} from ${name}`);
+  }
+  const rows = check(await supabase.from('goal_contributions').delete().eq('id', id).select('id'));
+  if (!rows.length) throw new Error('That add was already removed');
   await reload();
 }

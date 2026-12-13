@@ -103,3 +103,29 @@ export interface ActivityEntry {
   message: string;
   created_at: string;
 }
+
+/** A savings goal. owner_id null = shared; otherwise one partner's personal goal. */
+export interface Goal {
+  id: string;
+  household_id: string;
+  name: string;
+  target_cents: number;
+  /** "Already saved" when the goal was added. Counts toward saved, never toward anyone's adds. */
+  start_cents: number;
+  target_date: ISODate;
+  owner_id: string | null; // null = shared
+  created_at: string;
+}
+
+/** One "+ Add" to a goal. Never edited; only the partner who added it can remove it. Not bill-account money. */
+export interface GoalContribution {
+  id: string;
+  household_id: string;
+  goal_id: string;
+  /** No foreign key: kept after that partner leaves ("Former partner"). */
+  member_id: string;
+  amount_cents: number;
+  /** The adder's local date. It covers their next payday on or after it. */
+  added_on: ISODate;
+  created_at: string;
+}

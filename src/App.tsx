@@ -132,7 +132,8 @@ function Shell() {
   // Full screen, without the tabs, so a new member only sees one question at a time.
   if (hash === 'setup') return <main id="main" key={s.userId}><SetupView /></main>;
 
-  const route = hash in ROUTES ? hash : '';
+  const tab = hash.split('/')[0]; // '#/income/goals' opens Income
+  const route = tab in ROUTES ? tab : '';
   const { View } = ROUTES[route];
   const me = s.members.find((m) => m.user_id === s.userId);
   const other = s.members.find((m) => m.user_id !== s.userId);

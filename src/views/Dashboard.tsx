@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { addDays, addMonths, formatShort, todayISO, toDate, weekStart } from '../logic/dates';
 import { formatCents, parseDollars, centsToInput } from '../logic/money';
+import { planGoals, type GoalBudget } from '../logic/goals';
+import { FREQUENCY_LABEL, PER_YEAR } from '../logic/income';
 import { depositDue, ledger, leftover, needsConfirming, payWindow, periodPlan, weekLeftover, weekPlan, type DepositCredit, type DepositDue, type Leftover } from '../logic/split';
 import { addContribution, decideRequest, depositPayday, homeName, load, memberName, shares } from '../store';
 import type { BillRequest, ISODate, Member } from '../types';
@@ -85,6 +87,25 @@ export function DashboardView() {
   const home = homeName();
   const math = (l: Leftover, income = 'income', shared = 'shared') =>
     `${formatCents(l.incomeCents)} ${income} − ${formatCents(l.sharedCents)} ${shared}${l.personalCents ? ` − ${formatCents(l.personalCents)} personal` : ''}`;
+  // Goal set-asides come off after the bill math, which never sees them. Same member order as weekLeft and monthLeft.
+  const goals = planGoals(s, today);
+  const activeGoals = goals.goals.filter((p) => p.status === 'active').length;
+  const aside = goals.members;
+  const anyGoals = aside.some((b) => b.perPaycheckCents > 0);
+  const net = weekLeft.map((w, i) => ({ week: w.leftCents - aside[i].weekCents, month: monthLeft[i].leftCents - aside[i].monthCents }));
+  const shortIndex = net.findIndex((n, i) => n.month < 0 && aside[i].monthCents > 0);
+  const short = aside[shortIndex];
+  const goalMonth = (b: GoalBudget) => (b.monthCents === b.perPaycheckCents * b.paydaysInMonth
+    ? `${b.paydaysInMonth} paycheck${b.paydaysInMonth === 1 ? '' : 's'} × ${formatCents(b.perPaycheckCents)}`
+    : `each goal's amount for ${b.member.user_id === s.userId ? 'your' : 'their'} ${monthName} paydays up to its date`);
+  const goalWeek = (b: GoalBudget) => {
+    const per = formatCents(b.perPaycheckCents);
+    const they = b.member.user_id === s.userId ? "you're" : "they're";
+    const f = b.member.pay_frequency;
+    return b.weekIsPaycheck ? `${per} a paycheck` : f === 'weekly' ? `${per} a paycheck, paid weekly`
+      : f === 'biweekly' ? `half of ${per}, since ${they} paid every 2 weeks`
+      : `${per} × ${PER_YEAR[f]}/52, since ${they} paid ${FREQUENCY_LABEL[f].toLowerCase()}`;
+  };
 
   // ----- Balance -----
   const ahead = led.balances.find((b) => b.balanceCents > 0);
@@ -273,28 +294,53 @@ export function DashboardView() {
         </div>
       </div>
 
+      {anyGoals && (
+        <a className="card balance" href="#/income/goals">
+          <div className="stack">
+            <div className="eyebrow">Set aside for goals</div>
+            {aside.map((b) => (
+              <div className="person-row" key={b.member.user_id}>
+                <div>
+                  <div className="person-name">{b.member.display_name}<You show={b.member.user_id === s.userId} /></div>
+                  <div className="muted small">Each paycheck{b.nextPayday && ` · next payday ${formatShort(b.nextPayday)}`}</div>
+                </div>
+                <strong className="occ-amt">{formatCents(b.perPaycheckCents)}</strong>
+              </div>
+            ))}
+            <div className="muted small">From {activeGoals} goal{activeGoals === 1 ? '' : 's'}. See them on the Income tab.</div>
+          </div>
+          <span aria-hidden="true">›</span>
+        </a>
+      )}
+
       {!noIncome && (
         <div className="card">
-          <div className="eyebrow">Left after bills · {home.toLowerCase()}</div>
+          <div className="eyebrow">Left after bills{anyGoals ? ' and goals' : ''} · {home.toLowerCase()}</div>
           <div className="people">
             {weekLeft.map((w, i) => (
               <div className="person" key={w.member.user_id}>
                 <span className="person-name">{w.member.display_name}<You show={w.member.user_id === s.userId} /></span>
-                <div className={`person-amt${w.leftCents < 0 ? ' danger-text' : ''}`}>{formatCents(w.leftCents)}</div>
+                <div className={`person-amt${net[i].week < 0 ? ' danger-text' : ''}`}>{formatCents(net[i].week)}</div>
                 <div className="muted small">
-                  {monthName}: <span className={monthLeft[i].leftCents < 0 ? 'danger-text' : ''}>{formatCents(monthLeft[i].leftCents)}</span>
+                  {monthName}: <span className={net[i].month < 0 ? 'danger-text' : ''}>{formatCents(net[i].month)}</span>
                 </div>
               </div>
             ))}
           </div>
+          {short && (
+            <p className="sheet-warn">{short.member.user_id === s.userId ? 'Your' : `${short.member.display_name}'s`} goals need {formatCents(-net[shortIndex].month)} more
+              than {short.member.user_id === s.userId ? 'you have' : 'they have'} left in {monthName}.</p>
+          )}
           <details className="how">
             <summary>How it's worked out</summary>
-            <p className="muted small">{smoothed ? 'Income minus the bills due in each period, paid or not.' : `${home}: your pay, minus your deposit (it includes your share of overdue bills), minus your personal bills. ${monthName}: income minus the bills due that month, paid or not, and any unpaid bills from before it.`} If you log each paycheck, {monthName} income is the checks dated in {monthName}.{smoothed ? ' Uses bills actually due, not the smoothed weekly amount.' : ''}</p>
+            <p className="muted small">{smoothed ? 'Income minus the bills due in each period, paid or not.' : `${home}: your pay, minus your deposit (it includes your share of overdue bills), minus your personal bills. ${monthName}: income minus the bills due that month, paid or not, and any unpaid bills from before it.`} If you log each paycheck, {monthName} income is the checks dated in {monthName}.{smoothed ? ' Uses bills actually due, not the smoothed weekly amount.' : ''}{anyGoals ? ' Then minus what your goals set aside in each period.' : ''}</p>
             {weekLeft.map((w, i) => (
               <p className="muted small" key={w.member.user_id}>
                 <strong>{w.member.display_name}</strong><br />
-                {home}: {smoothed ? math(w) : math(w, 'pay', 'deposit')}<br />
+                {home}: {smoothed ? math(w) : math(w, 'pay', 'deposit')}
+                {aside[i].weekCents > 0 && ` − ${formatCents(aside[i].weekCents)} for goals (${goalWeek(aside[i])})`}<br />
                 {monthName}: {math(monthLeft[i])}
+                {aside[i].monthCents > 0 && ` − ${formatCents(aside[i].monthCents)} for goals (${goalMonth(aside[i])})`}
               </p>
             ))}
           </details>

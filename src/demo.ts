@@ -5,7 +5,7 @@ import { addDays, addMonths, todayISO, weekStart } from './logic/dates';
 import { formatCents } from './logic/money';
 import type { State } from './store';
 import { occurrences } from './logic/split';
-import type { ActivityEntry, Bill, BillRequest, Member, Payment } from './types';
+import type { ActivityEntry, Bill, BillRequest, Goal, GoalContribution, Member, Payment } from './types';
 
 export const isDemo = import.meta.env.VITE_DEMO === '1';
 
@@ -73,6 +73,20 @@ export function demoState(): State {
       paid_by: o.bill.owner_id ?? (o.bill.name === 'Electric' ? ALEX : null),
     }));
 
+  // A shared goal both add to on their paydays (Alex every other Friday, Sam on the days of the logged checks), and Alex's own.
+  const goal = (name: string, target: number, start: number, months: number, owner_id: string | null): Goal => ({
+    id: newId(), household_id: H, name, target_cents: target, start_cents: start, target_date: addMonths(today, months),
+    owner_id, created_at: addDays(today, -40) + 'T12:00:00Z',
+  });
+  const goals = [goal('House down payment', 2000000, 240000, 12, null), goal('New car', 800000, 74000, 8, ALEX)];
+  const goalAdd = (g: Goal, member_id: string, amount_cents: number, added_on: string): GoalContribution => ({
+    id: newId(), household_id: H, goal_id: g.id, member_id, amount_cents, added_on, created_at: added_on + 'T12:00:00Z',
+  });
+  const goalContributions = [
+    ...[-16, -2].flatMap((d) => [goalAdd(goals[0], ALEX, 40000, addDays(wk, d)), goalAdd(goals[1], ALEX, 38000, addDays(wk, d))]),
+    ...[-16, -9, -2].map((d) => goalAdd(goals[0], SAM, 10000, addDays(today, d))),
+  ];
+
   const ago = (mins: number) => new Date(Date.now() - mins * 60_000).toISOString();
   const activity: ActivityEntry[] = [
     { id: 5, actor: SAM, message: 'Sam asked to make Gym personal (Alex pays all of it)', created_at: ago(40) },
@@ -86,7 +100,7 @@ export function demoState(): State {
     userId: ALEX,
     household: { id: H, name: 'Alex & Sam', invite_code: 'K7Q2MX', weekly_mode: 'smoothed',
       split_member: null, split_percent: null, split_proposed_by: null, split_proposed_percent: null },
-    members, bills, payments, contributions, accountBalances: [], paychecks, requests, activity,
+    members, bills, payments, contributions, accountBalances: [], paychecks, requests, activity, goals, goalContributions,
   };
 }
 
