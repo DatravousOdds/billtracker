@@ -31,7 +31,7 @@ The demo uses sample data in memory. Use the purple bar to switch between Alex's
 ## Set up for real
 
 1. **Create a Supabase project** (the free tier is fine) at https://supabase.com.
-2. **Create the database:** in the Supabase dashboard, open **SQL Editor → New query**, paste the whole contents of `supabase/schema.sql`, and click **Run**. Then run `supabase/paycheck-average.sql`, `supabase/own-income.sql`, `supabase/custom-split.sql`, `supabase/pay-schedule.sql`, `supabase/payment-edits.sql` and `supabase/account-balance.sql` the same way (all safe to re-run; existing projects need them too, and the app won't load without `account-balance.sql`, so run it before deploying).
+2. **Create the database:** in the Supabase dashboard, open **SQL Editor → New query**, paste the whole contents of `supabase/schema.sql`, and click **Run**. Then run `supabase/paycheck-average.sql`, `supabase/own-income.sql`, `supabase/custom-split.sql`, `supabase/pay-schedule.sql`, `supabase/payment-edits.sql`, `supabase/account-balance.sql` and `supabase/goals.sql` the same way (all safe to re-run; existing projects need them too, and the app won't load without `account-balance.sql` or `goals.sql`, so run them before deploying).
    Run `supabase/reports.sql` in SQL Editor before deploying Reports, including on existing projects. The script is safe to rerun.
 3. **Auth settings:**
    - **Send email through Resend.** Supabase's built-in email only reaches your own team's addresses and allows just a few emails an hour, so your partner's confirmation email may never arrive. In [Resend](https://resend.com), verify a domain you own (**Domains → Add domain**) and create an API key. Then in Supabase go to **Authentication → Emails → SMTP Settings**, turn on custom SMTP, and enter: host `smtp.resend.com`, port `465`, username `resend`, password = your Resend API key, and a sender address on your verified domain (e.g. `bills@yourdomain.com`).
@@ -110,7 +110,8 @@ supabase/custom-split.sql      propose_split()/decide_split(): a custom % split 
 supabase/pay-schedule.sql      members.payday: the saved payday that deposits and the pay window follow
 supabase/payment-edits.sql     logs each edit to a payment in Activity, under whoever made it
 supabase/account-balance.sql   account_balances: the bank balance each partner types in (pay as due)
-src/logic/               pure functions (unit-tested): money, dates, recurrence, income, split, ledger
+supabase/goals.sql             goals and goal_contributions: savings goals and each partner's "+ Add"s
+src/logic/               pure functions (unit-tested): money, dates, recurrence, income, split, ledger, goals
 src/store.ts             loads household data, realtime sync, all reads/writes (+ demo-mode versions)
 src/App.tsx              sign-in routing, app shell and tab navigation
 src/views/               one React component file per screen
@@ -118,6 +119,7 @@ src/ui/                  shared components (Sheet, AsyncButton, bill rows), hook
 src/demo.ts              sample data for the demo build
 tests/logic.test.ts      npm test
 tests/balance.test.ts    account balance rules for the pay-as-due deposit
+tests/goals.test.ts      savings goal math: who owes what, paydays left, set-asides
 tests/admin.test.ts      runs the SQL files in an in-memory Postgres (PGlite) and checks who can read/change what
 ```
 
@@ -136,6 +138,8 @@ tests/admin.test.ts      runs the SQL files in an in-memory Postgres (PGlite) an
 | Bill account credit | typed balance − what both partners' deposits still hold for unpaid bills, locked when saved. Your share comes off your deposit (never more than it asks), or your share of a shortfall goes on it. A new payday needs a new balance; correcting an older one changes nothing |
 | Left after bills (smoothed) | income − your split of shared bills due − your personal bills due, for this Sun–Sat week and this calendar month. Bills count paid or not; a paid bill counts at the amount paid. Month uses the paychecks dated in that month for someone who logs each paycheck, otherwise monthly income (an average month); week uses monthly × 12 ÷ 52 |
 | Left after bills (pay as due) | Per paycheck with a saved payday, else this Sun–Sat week: pay − your deposit − your personal bills due in the days that deposit covers or still unpaid from before them. Pay is the check logged in that payday's week or else monthly × 12 ÷ paychecks per year, or monthly × 12 ÷ 52 without a saved payday. A deposit already made for this period counts if it's more than what's asked. Month: the smoothed rule, plus unpaid bills from before the month |
+| Goal per paycheck | shared goal: your income share of (target − already saved − a former partner's adds) − your own adds; personal goal: everything left. ÷ your paydays from today to the date (saved payday, else your latest logged paycheck, else an estimate), rounded up. Your latest add covers your next payday, so adding your share keeps your number |
+| Left after bills and goals | Left after bills − goal set-asides: a paycheck's worth when the week is a pay window, else per paycheck × paychecks per year ÷ 52; month: per paycheck × your paydays that month. Goal money is never part of deposits |
 | Running balance | (deposits + shared bills you paid directly) − your income share of everything both of you put in. The two balances always add up to $0. |
 
 Money is stored as whole cents, so totals never drift. Splits are rounded so the two parts always add up exactly to the total.

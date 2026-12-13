@@ -13,6 +13,7 @@ import depositCreditSql from '../supabase/deposit-credit.sql?raw';
 import paymentEditsSql from '../supabase/payment-edits.sql?raw';
 import accountBalanceSql from '../supabase/account-balance.sql?raw';
 import reportsSql from '../supabase/reports.sql?raw';
+import goalsSql from '../supabase/goals.sql?raw';
 
 // The bits of Supabase the schema relies on: API roles, auth.users, auth.uid(), default grants.
 const SUPABASE_STUB = `
@@ -90,7 +91,7 @@ async function count(sql: string, params: unknown[] = []) {
 beforeAll(async () => {
   db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SUPABASE_STUB);
-  for (const sql of [schemaSql, leaveSql, adminSql, paycheckAverageSql, paycheckAverageSql, ownIncomeSql, ownIncomeSql, customSplitSql, customSplitSql, paymentEditsSql, paymentEditsSql, payScheduleSql, accountBalanceSql, accountBalanceSql, depositCreditSql, depositCreditSql, reportsSql, reportsSql]) await db.exec(sql);
+  for (const sql of [schemaSql, leaveSql, adminSql, paycheckAverageSql, paycheckAverageSql, ownIncomeSql, ownIncomeSql, customSplitSql, customSplitSql, paymentEditsSql, paymentEditsSql, payScheduleSql, accountBalanceSql, accountBalanceSql, depositCreditSql, depositCreditSql, reportsSql, reportsSql, goalsSql, goalsSql]) await db.exec(sql);
 }, 60_000);
 
 describe('normal users', () => {
@@ -624,5 +625,122 @@ describe('reports.sql', () => {
       monthPersonal: [{ memberId: home.ids[1], cents: 2000 }],
       paidOccurrences: [{ bill_id: bill, due_date: '2026-11-01' }],
     });
+  });
+});
+
+describe('goals.sql', () => {
+  const goal = async (userId: string, hid: string, owner: string | null = null, name = 'Trip') => {
+    await as(userId);
+    return (await rows<{ id: string }>(`insert into goals (household_id, name, target_cents, start_cents, target_date, owner_id)
+      values ($1, $2, 300000, 100000, current_date + 90, $3) returning id`, [hid, name, owner]))[0].id;
+  };
+  const add = async (userId: string, hid: string, goalId: string, cents = 25000, memberId = userId) => {
+    await as(userId);
+    return (await rows<{ id: string }>(`insert into goal_contributions (household_id, goal_id, member_id, amount_cents, added_on)
+      values ($1, $2, $3, $4, current_date) returning id`, [hid, goalId, memberId, cents]))[0].id;
+  };
+  const log = async (hid: string) => {
+    await as(null);
+    return (await rows<{ message: string }>('select message from activity_log where household_id = $1 order by id', [hid])).map((r) => r.message);
+  };
+
+  it("lets either partner edit any goal, even one whose date passed, but a personal goal's owner must be in the household", async () => {
+    const h = await household('Alex', 'Sam');
+    const outsider = await household('Kim');
+    const [alex, sam] = h.ids;
+    const car = await goal(alex, h.hid, alex, 'Car');
+    await as(sam);
+    await db.query(`update goals set name = 'Car!', target_date = current_date - 3 where id = $1`, [car]);
+    await as(alex);
+    await db.query(`update goals set name = 'Car 2' where id = $1`, [car]);
+    expect(await rows('select name from goals where id = $1', [car])).toEqual([{ name: 'Car 2' }]);
+    await expect(db.query(`insert into goals (household_id, name, target_cents, target_date, owner_id) values ($1, 'X', 100, current_date + 9, $2)`,
+      [h.hid, outsider.ids[0]])).rejects.toThrow(/row-level security/);
+    await as(sam);
+    expect((await db.query('delete from goals where id = $1', [car])).affectedRows).toBe(1);
+  });
+
+  it('lets you add only as yourself, to a shared goal or your own, in your household', async () => {
+    const h = await household('Alex', 'Sam');
+    const [alex, sam] = h.ids;
+    const other = await household('Kim');
+    const shared = await goal(alex, h.hid);
+    const alexOwn = await goal(alex, h.hid, alex, 'Car');
+    await add(sam, h.hid, shared);
+    await add(alex, h.hid, alexOwn);
+    await expect(add(sam, h.hid, alexOwn)).rejects.toThrow(/row-level security/);
+    await expect(add(sam, h.hid, shared, 100, alex)).rejects.toThrow(/row-level security/);
+    await expect(add(sam, other.hid, shared)).rejects.toThrow(/row-level security/);
+    await expect(add(other.ids[0], other.hid, shared)).rejects.toThrow(/row-level security/);
+    expect(await count('goal_contributions where goal_id in ($1, $2)', [shared, alexOwn])).toBe(2);
+  });
+
+  it('lets you remove only your own adds, and nobody edit one', async () => {
+    const h = await household('Alex', 'Sam');
+    const [alex, sam] = h.ids;
+    const shared = await goal(alex, h.hid);
+    const alexAdd = await add(alex, h.hid, shared, 40000);
+    await add(sam, h.hid, shared);
+    await as(sam);
+    expect((await db.query('delete from goal_contributions where id = $1', [alexAdd])).affectedRows).toBe(0);
+    expect((await db.query('update goal_contributions set amount_cents = 1 where member_id = $1', [sam])).affectedRows).toBe(0);
+    await as(alex);
+    expect((await db.query('delete from goal_contributions where id = $1', [alexAdd])).affectedRows).toBe(1);
+  });
+
+  it('logs adding a goal, money in, money out and deleting it, with one line for a goal with many adds', async () => {
+    const h = await household('Alex', 'Sam');
+    const [alex, sam] = h.ids;
+    const big = await goal(alex, h.hid, null, 'Big');
+    const mine = await add(alex, h.hid, big, 1234);
+    await as(alex);
+    await db.query('delete from goal_contributions where id = $1', [mine]);
+    for (let i = 0; i < 30; i++) await add(i % 2 ? alex : sam, h.hid, big, 100);
+    const before = (await log(h.hid)).length;
+    await as(sam);
+    await db.query('delete from goals where id = $1', [big]);
+    const after = await log(h.hid);
+    expect(after.slice(before)).toEqual(['Sam deleted the goal Big']);
+    expect(after).toContain(`Alex added the goal Big ($3,000.00 by ${(await rows<{ d: string }>('select (current_date + 90)::text as d'))[0].d})`);
+    expect(after).toContain('Alex put $12.34 toward Big');
+    expect(after).toContain('Alex removed $12.34 from Big');
+    expect(await count('goal_contributions where goal_id = $1', [big])).toBe(0);
+  });
+
+  it("deletes a leaver's personal goals, keeps their adds to shared goals, and logs only that they left", async () => {
+    const h = await household('Alex', 'Sam');
+    const [alex, sam] = h.ids;
+    const shared = await goal(alex, h.hid);
+    await add(sam, h.hid, shared);
+    const samOwn = await goal(sam, h.hid, sam, 'Sam fund');
+    await add(sam, h.hid, samOwn);
+    const before = (await log(h.hid)).length;
+    await as(sam);
+    await db.query('select public.leave_household()');
+    expect(await count('goals where id = $1', [samOwn])).toBe(0);
+    expect(await count('goals where id = $1', [shared])).toBe(1);
+    expect(await count('goal_contributions where member_id = $1 and goal_id = $2', [sam, shared])).toBe(1);
+    expect((await log(h.hid)).slice(before)).toEqual(['Sam left the household']);
+
+    await as(alex);
+    await db.query('select public.leave_household()');
+    expect(await count('households where id = $1', [h.hid])).toBe(0);
+    expect(await count('goal_contributions where household_id = $1', [h.hid])).toBe(0);
+  });
+
+  it('lets an admin delete a household that has goals and adds', async () => {
+    const admin = await newUser('Root');
+    await grant(admin, 'admin');
+    const h = await household('Pat', 'Lee');
+    await add(h.ids[1], h.hid, await goal(h.ids[0], h.hid));
+    await as(admin);
+    await db.query('select public.admin_delete_household($1)', [h.hid]);
+    expect(await count('goals where household_id = $1', [h.hid])).toBe(0);
+  });
+
+  it('sends both tables to realtime', async () => {
+    await as(null);
+    expect(await rows(`select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename like 'goal%' order by 1`))
+      .toEqual([{ tablename: 'goal_contributions' }, { tablename: 'goals' }]);
   });
 });

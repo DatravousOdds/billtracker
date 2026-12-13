@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatShort, toDate, todayISO } from '../logic/dates';
+import { planGoals, type GoalPlan } from '../logic/goals';
 import { formatCents } from '../logic/money';
 import { chartTicks, reportRanges, shiftReportAnchor, type ReportPeriod } from '../logic/reports';
 import { getReportPayments, getReportSummary } from '../reports';
-import { getVersion } from '../store';
+import { getVersion, memberName, removeGoalAdd } from '../store';
 import { useAppState } from '../ui/hooks';
-import { errorMessage } from '../ui/toast';
+import { AsyncButton } from '../ui/parts';
+import { confirmSheet } from '../ui/Sheet';
+import { errorMessage, toast } from '../ui/toast';
 
 type Summary = Awaited<ReturnType<typeof getReportSummary>>;
 type PaymentPage = Awaited<ReturnType<typeof getReportPayments>>;
@@ -27,6 +30,8 @@ export function ReportsView() {
   const [period, setPeriod] = useState<ReportPeriod>('month');
   const [anchor, setAnchor] = useState(today);
   const [detail, setDetail] = useState<Detail | null>(null);
+  // Its own state, not `detail`: a goal is worked out from the household data, so no payments request.
+  const [goalId, setGoalId] = useState<string | null>(null);
   const [summaryResult, setSummary] = useState<Result<Summary>>();
   const [paymentResult, setPayments] = useState<Result<PaymentPage>>();
   const [retry, setRetry] = useState(0);
@@ -64,8 +69,11 @@ export function ReportsView() {
     return () => { request.current++; };
   }, [state, period, anchor, today, detail, paymentKey]);
 
+  const goals = planGoals(state, today).goals;
+  const goal = goals.find((p) => p.goal.id === goalId); // a goal deleted meanwhile just closes
+  const open = detail !== null || !!goal;
   useEffect(() => {
-    if (detail) {
+    if (open) {
       window.scrollTo(0, 0);
       detailHeading.current?.focus({ preventScroll: true });
     } else if (returnFocus.current) {
@@ -73,7 +81,7 @@ export function ReportsView() {
       returnFocus.current.focus({ preventScroll: true });
       returnFocus.current = null;
     }
-  }, [detail]);
+  }, [open]);
 
   const summary = summaryResult?.key === summaryKey ? summaryResult : undefined;
   const payments = paymentResult?.key === paymentKey ? paymentResult : undefined;
@@ -94,6 +102,19 @@ export function ReportsView() {
     returnScroll.current = window.scrollY;
     setDetail(next);
   }
+
+  function openGoal(id: string, trigger: HTMLElement) {
+    returnFocus.current = trigger;
+    returnScroll.current = window.scrollY;
+    setGoalId(id);
+  }
+
+  const partner = state.members.find((m) => m.user_id !== state.userId);
+  const fullName = (id: string) => (id === state.userId ? `${memberName(id)} (you)` : memberName(id));
+  /** Each person's total added to a goal: partners first, then anyone who has left ("Former partner"). */
+  const people = (p: GoalPlan) => [...new Set([...p.members.map((m) => m.member.user_id), ...p.adds.map((a) => a.member_id)])]
+    .map((id) => ({ id, label: fullName(id), cents: p.adds.filter((a) => a.member_id === id).reduce((sum, a) => sum + a.amount_cents, 0) }))
+    .filter((x) => x.cents > 0);
 
   async function loadMore() {
     if (!detail || payments?.kind !== 'ready' || !payments.value.nextCursor || loadingMore) return;
@@ -118,7 +139,7 @@ export function ReportsView() {
 
   return (
     <>
-      <section className="view reports" hidden={detail !== null}>
+      <section className="view reports" hidden={open}>
         <div className="view-head"><h1>Reports</h1></div>
         <div className="seg full report-periods" role="group" aria-label="Report period">
           {periods.map((choice) => (
@@ -211,7 +232,67 @@ export function ReportsView() {
             </div>}
           </>
         )}
+
+        <div className="card">
+          <h2>Goal contributions <span className="muted small">· all time</span></h2>
+          <p className="muted small">Not affected by the period above. Tap a goal to see who added what.</p>
+          {goals.length ? (
+            <ul className="list compact">
+              {goals.map((p) => (
+                <li key={p.goal.id}>
+                  <button type="button" className="report-drill" onClick={(event) => openGoal(p.goal.id, event.currentTarget)}>
+                    <span className="report-line"><strong>{p.goal.name}</strong><strong>{formatCents(p.savedCents)} ›</strong></span>
+                    {[...people(p), ...(p.goal.start_cents ? [{ id: 'start', label: 'Already saved at the start', cents: p.goal.start_cents }] : [])].map((x) => (
+                      <span className="report-line muted small" key={x.id}><span>{x.label}</span><span>{formatCents(x.cents)}</span></span>
+                    ))}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="muted small">No goals yet.</p>}
+        </div>
       </section>
+      {goal && <section className="view reports">
+        <div><button type="button" className="btn ghost" onClick={() => setGoalId(null)}>‹ Back to Reports</button></div>
+        <div className="card">
+          <h1 ref={detailHeading} tabIndex={-1}>{goal.goal.name}</h1>
+          <p className="muted small">{formatCents(goal.savedCents)} of {formatCents(goal.goal.target_cents)} saved</p>
+          {people(goal).map((x) => (
+            <div className="report-member report-line" key={x.id}>
+              <span>Added by {x.label}<span className="muted small report-member-sub">{Math.round((x.cents / (goal.savedCents - goal.goal.start_cents)) * 100)}% of the money added</span></span>
+              <strong>{formatCents(x.cents)}</strong>
+            </div>
+          ))}
+          <div className="report-member report-line"><span>Already saved at the start</span><strong>{formatCents(goal.goal.start_cents)}</strong></div>
+        </div>
+        <h2 className="section-title">Who added what</h2>
+        {goal.adds.length ? (
+          <>
+            <ul className="list">
+              {goal.adds.map((a) => {
+                const date = paymentDate.format(toDate(a.added_on));
+                return (
+                  <li key={a.id} className="occ">
+                    <div className="occ-main">
+                      <div className="occ-name">Added by {fullName(a.member_id)}</div>
+                      <div className="occ-sub">{date}</div>
+                    </div>
+                    <strong className="occ-amt">{formatCents(a.amount_cents)}</strong>
+                    {a.member_id === state.userId ? (
+                      <AsyncButton className="icon-btn" aria-label={`Remove ${formatCents(a.amount_cents)} added ${date}`} onClick={async () => {
+                        if (!await confirmSheet('Remove this add?', `${formatCents(a.amount_cents)} added on ${date} comes off the saved total, and your amount per paycheck goes up to make up for it.`, 'Remove', true)) return;
+                        await removeGoalAdd(a.id);
+                        toast('Add removed');
+                      }}>✕</AsyncButton>
+                    ) : <span className="icon-spacer" aria-hidden="true" />}
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="muted small section-hint">You can remove your own adds.{partner ? ` ${partner.display_name} can remove theirs.` : ''}</p>
+          </>
+        ) : <p className="empty">Nothing added yet.</p>}
+      </section>}
       {detail && <section className="view reports">
         <div><button type="button" className="btn ghost" onClick={() => setDetail(null)}>‹ Back to Reports</button></div>
         <div className="card">
