@@ -187,7 +187,7 @@ export function ReportsView() {
             </div>
 
             {period === 'year' && <SpendingTrend report={report}
-              partialMonth={ranges.current.to < ranges.periodEnd ? ranges.current.to.slice(0, 8) + '01' : undefined} />}
+              partialMonth={ranges.current.to === today ? today.slice(0, 8) + '01' : undefined} />}
 
             {report.categories.length > 0 && <div className="card">
               <h2>Paid by category</h2>
@@ -268,7 +268,8 @@ function SpendingTrend({ report, partialMonth }: { report: Summary; partialMonth
   const ceiling = ticks[0];
   const fullName = (month: string) => `${monthName.format(toDate(month))}${month === partialMonth ? ' so far' : ''}`;
   const previous = selected && months[months.indexOf(selected) - 1];
-  const change = !selected || !previous ? '' : (() => {
+  // An unfinished month would always look like less than the whole month before it.
+  const change = !selected || !previous || selected.month === partialMonth ? '' : (() => {
     const difference = selected.amounts[0] - previous.amounts[0];
     const than = longMonth.format(toDate(previous.month));
     return difference === 0 ? `Same as ${than}` : `${formatCents(Math.abs(difference))} ${difference < 0 ? 'less' : 'more'} than ${than}`;
@@ -329,7 +330,7 @@ function SpendingTrend({ report, partialMonth }: { report: Summary; partialMonth
         <dl className="report-breakdown">
           {months.map(({ month, amounts }) => (
             <div key={month} className={comparing ? undefined : 'report-line'}>
-              <dt>{shortMonth.format(toDate(month))}</dt>
+              <dt>{shortMonth.format(toDate(month))}{month === partialMonth && ' so far'}</dt>
               {amounts.map((cents, index) => (
                 <dd key={index} className={comparing ? 'report-line' : undefined}>
                   {comparing && <span>{names[index]}</span>}
